@@ -175,4 +175,4 @@ See [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 Running daily on five Hermes agents in a home lab. Version history in [CHANGELOG.md](CHANGELOG.md).
 
-Made by Steve Plancher.
+Made by Steve Plancher. Released under the [MIT License](LICENSE): free to use, change and share.
