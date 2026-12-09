@@ -22,6 +22,21 @@ Hermes gateways run plugin hooks named `pre_gateway_dispatch` **once per inbound
    - Confirm the session id changed, stamp the clock (so the next message doesn't reset again), and log it.
 9. The original event (with your text) continues to dispatch into the **new** session.
 
+## The "where we left off" note (v1.1)
+
+Two hooks share one small file, `~/.hermes/agent-session-reset/pending.json` (mode 600, written atomically):
+
+1. **In `pre_gateway_dispatch`, just before calling `/new`** (only when `carry_over.enabled` is true and the last user message is within `max_age_hours`):
+   - `session_store.load_transcript(old_session_id)` reads the old chat (it follows compression continuations).
+   - `build_excerpt` keeps the last `messages` **user/assistant text** turns, oldest first. Tool rows, tool-call-only replies and image parts are skipped, whitespace is collapsed, each line is clipped to a third of `max_chars`, and the oldest lines are dropped until the total fits.
+   - Every line goes through Hermes's `agent.redact.redact_for_egress(urls=True)`. If the redactor fails, that line is **dropped** (fails closed). Offline tests use a small regex fallback.
+   - Any earlier note inside a user message is cut off (at the `[Earlier conversation — for reference]` marker), so notes never nest.
+   - After `/new` confirms a new session id, the note is saved under that **new** id.
+2. **In `pre_llm_call`** (runs before every model call): if the file doesn't exist, return at once (the normal case). Otherwise pop the note for this `session_id` and return `{"context": note}`. Hermes appends hook context to the **current user message at API time only**; the chat display keeps your exact text. Hermes then replays those same bytes on later turns (prompt-cache stability), so the note stays in that chat's history without being re-injected.
+3. Notes older than 48 hours are pruned; the file is deleted when empty.
+
+The note tells the model: when the old chat ended, its last messages, to use them only if you pick that work back up, and to `session_search` the old session id for exact details (or that you can `/resume` it). Hermes caps hook context at 10,000 characters; the note's maximum (8,000 + framing) stays under it.
+
 ## What `/new` cleans up (done by Hermes, not by us)
 
 Stops the chat's turn slot, bumps the run generation, evicts the cached agent, clears conversation-scoped state (per-chat model/reasoning overrides, security state), interrupts background delegations tied to the old chat, rotates the durable session (route + transcript end + state DB row), fires the `session:end`/`session:reset` gateway hooks and the `on_session_finalize`/`on_session_reset` plugin hooks, and rebinds Telegram topic lanes.
@@ -38,7 +53,9 @@ Logger `agent_session_reset` writes to `~/.hermes/logs/agent-session-reset.log` 
 | Gateway internals renamed in a future Hermes | Logged warning, no reset; messages unaffected |
 | `/new` handler raises | Logged; message continues on the existing chat |
 | Reply in flight at the boundary | Reset deferred to the next message |
+| Old chat can't be read (v1.1) | Reset still happens, without a note (logged) |
+| Note can't be saved or injected (v1.1) | Logged; the message goes on without it |
 
 ## Tests
 
-`tests/test_agent_session_reset.py`: 15 tests covering boundary math (idle, daily, before/after `at_hour`, aware vs naive timestamps, bad values), and hook behaviour against a fake gateway/store: keep vs reset, text stripped, no double reset, slash commands ignored, unauthorized ignored, running reply deferred, policy off, errors swallowed, and reading settings from a file.
+`tests/test_agent_session_reset.py`: 30 tests. The first 15 cover boundary math (idle, daily, before/after `at_hour`, aware vs naive timestamps, bad values), and hook behaviour against a fake gateway/store: keep vs reset, text stripped, no double reset, slash commands ignored, unauthorized ignored, running reply deferred, policy off, errors swallowed, and reading settings from a file. The v1.1 tests cover carry-over settings (off by default, bad values clamped), the excerpt (text turns only, char budget, secret scrubbing, no nested notes), the note text (session pointer, `/resume`, time), the pending file (delivered once, only to the new chat, stale notes pruned, no file created on a miss), and the reset flow (note saved for the new chat; none when the old chat is too old, when carry-over is off, or when the transcript can't be read, while the reset still happens), plus both hooks registering.

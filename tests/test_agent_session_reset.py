@@ -182,6 +182,159 @@ def test_read_policy_from_config(tmp_path=None):
     assert fresh.read_policy(d / "config.yaml") is None
 
 
+
+# ---- v1.1 carry-over note ("where we left off") ----------------------------
+import os
+import tempfile
+
+CARRY = {"enabled": True, "at_hour": 4, "idle_hours": 6, "carry_over": {"enabled": True}}
+
+OLD_CHAT = [
+    {"role": "system", "content": "you are a helpful agent"},
+    {"role": "user", "content": "set up the vlan lab"},
+    {"role": "assistant", "content": None, "tool_calls": [{"id": "t1"}]},
+    {"role": "tool", "content": "ok", "tool_call_id": "t1"},
+    {"role": "assistant", "content": "VLAN 10 and 20 are up; trunk on port 24 still fails."},
+    {"role": "user", "content": [{"type": "text", "text": "ok try again tomorrow"},
+                                 {"type": "image_url", "image_url": {"url": "x"}}]},
+    {"role": "assistant", "content": "Noted: next step is checking the trunk config on port 24."},
+]
+
+
+def _home():
+    d = tempfile.mkdtemp()
+    os.environ["HERMES_HOME"] = d
+    return Path(d)
+
+
+class TranscriptStore(Store):
+    def __init__(self, entry, transcript=None, fail=False):
+        super().__init__(entry)
+        self.transcript, self.fail, self.reads = transcript or OLD_CHAT, fail, []
+
+    def load_transcript(self, sid):
+        self.reads.append(sid)
+        if self.fail:
+            raise RuntimeError("db locked")
+        return self.transcript
+
+
+def run_carry(store, last_age, policy=CARRY, now=NOW):
+    store.entry.metadata[asr.META_KEY] = (now - last_age).isoformat()
+    gw = Gateway(store)
+    asr.read_policy = lambda path=None: policy
+    asyncio.run(asr.maybe_reset(Event("morning"), gateway=gw, session_store=store, _now=now))
+    return gw
+
+
+def test_carry_policy_off_unless_enabled():
+    assert asr.carry_policy({"enabled": True}) is None
+    assert asr.carry_policy({"carry_over": {"enabled": False}}) is None
+    got = asr.carry_policy({"carry_over": {"enabled": True}})
+    assert got == {"messages": 6, "max_chars": 2500, "max_age_hours": 24}
+
+
+def test_carry_policy_clamps_bad_values():
+    got = asr.carry_policy({"carry_over": {"enabled": True, "messages": 500, "max_chars": "x",
+                                           "max_age_hours": -3}})
+    assert got == {"messages": 20, "max_chars": 2500, "max_age_hours": 24}
+
+
+def test_excerpt_keeps_last_text_turns_only():
+    lines = asr.build_excerpt(OLD_CHAT, messages=3, max_chars=2500)
+    assert [r for r, _ in lines] == ["You", "User", "You"]
+    assert lines[1][1] == "ok try again tomorrow"  # image part dropped, tool rows skipped
+
+
+def test_excerpt_respects_char_budget_dropping_oldest():
+    chat = [{"role": "user", "content": "a" * 900}, {"role": "assistant", "content": "b" * 900},
+            {"role": "user", "content": "last one"}]
+    lines = asr.build_excerpt(chat, messages=6, max_chars=1000)
+    assert lines[-1] == ("User", "last one")
+    assert sum(len(t) for _, t in lines) <= 1000
+    assert all(len(t) <= 1000 for _, t in lines)
+
+
+def test_excerpt_redacts_secrets():
+    tok = "123456789:" + "A" * 35
+    lines = asr.build_excerpt([{"role": "user", "content": f"token is {tok} ok"}], 6, 2500)
+    assert tok not in lines[0][1]
+
+
+def test_excerpt_strips_an_earlier_injected_note():
+    chat = [{"role": "user", "content": "hi\n\n" + asr.NOTE_MARK + " old stuff"}]
+    assert asr.build_excerpt(chat, 6, 2500) == [("User", "hi")]
+
+
+def test_note_has_lines_session_pointer_and_resume():
+    note = asr.build_note("old123", datetime(2026, 12, 8, 23, 40), "daily",
+                          [("User", "set up vlan"), ("You", "trunk still fails")])
+    assert note.startswith(asr.NOTE_MARK)
+    assert "User: set up vlan" in note and "You: trunk still fails" in note
+    assert "session_search" in note and "old123" in note and "/resume" in note
+    assert "11:40 PM" in note
+
+
+def test_pending_note_is_delivered_once_to_the_new_chat_only():
+    _home()
+    asr.save_pending("new1", "NOTE", NOW)
+    assert asr.inject_carryover(session_id="other") is None
+    assert asr.inject_carryover(session_id="new1") == {"context": "NOTE"}
+    assert asr.inject_carryover(session_id="new1") is None
+
+
+def test_no_pending_file_is_a_fast_none():
+    home = _home()
+    assert asr.inject_carryover(session_id="x") is None
+    assert not any(home.rglob("*.json"))
+
+
+def test_stale_pending_notes_are_pruned():
+    _home()
+    asr.save_pending("old", "OLD", NOW - timedelta(days=3))
+    asr.save_pending("new", "NEW", NOW)
+    assert asr.pop_pending("old", NOW) is None
+    assert asr.pop_pending("new", NOW) == "NEW"
+
+
+def test_reset_saves_note_for_the_new_chat():
+    _home()
+    store = TranscriptStore(entry())
+    run_carry(store, timedelta(hours=8))
+    assert store.reads == ["s1"]  # old chat read
+    note = asr.pop_pending("s1-new", NOW)
+    assert note and "trunk config on port 24" in note and "s1" in note
+
+
+def test_no_note_when_old_chat_is_too_old():
+    _home()
+    store = TranscriptStore(entry())
+    run_carry(store, timedelta(hours=30))
+    assert store.entry.session_id == "s1-new"  # still reset
+    assert asr.pop_pending("s1-new", NOW) is None
+
+
+def test_no_note_when_carry_over_off():
+    _home()
+    store = TranscriptStore(entry())
+    run_carry(store, timedelta(hours=8), policy=POLICY)
+    assert store.reads == [] and asr.pop_pending("s1-new", NOW) is None
+
+
+def test_transcript_error_still_resets():
+    _home()
+    store = TranscriptStore(entry(), fail=True)
+    run_carry(store, timedelta(hours=8))
+    assert store.entry.session_id == "s1-new"
+    assert asr.pop_pending("s1-new", NOW) is None
+
+
+def test_register_adds_both_hooks():
+    _home()
+    hooks = []
+    asr.register(SimpleNamespace(register_hook=lambda name, fn: hooks.append(name)))
+    assert hooks == ["pre_gateway_dispatch", "pre_llm_call"]
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

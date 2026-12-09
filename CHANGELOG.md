@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 — 2026-12-09
+- **"Where we left off" note** (`carry_over`, off unless enabled): at reset, the old chat's last few user/agent messages (default 6, ≤ 2,500 chars, secrets scrubbed with Hermes's redactor) are attached once to your first message in the new chat via `pre_llm_call`, with the old chat's id for `session_search` and a `/resume` hint. Skipped for chats older than `max_age_hours` (24).
+- New `pending.json` handoff file (`~/.hermes/agent-session-reset/`), only present between a reset and the next reply.
+- 30 tests (15 new). Verified live on a test agent, then enabled on all five agents.
+
 ## 1.0.0 — 2026-12-09
 - First release: daily (`at_hour`) and idle (`idle_hours`) fresh conversations through the gateway's own `/new` handler.
 - Own user-activity clock (`asr_last_user_msg`); skips slash commands and unauthorized senders; defers while a reply is running.
