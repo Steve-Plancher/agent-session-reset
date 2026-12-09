@@ -1,5 +1,5 @@
 name: agent-session-reset
-version: 1.1.0
+version: 1.1.1
 description: "Start a fresh conversation on your first message after 4 AM or after 6 h of quiet, optionally carrying a short \"where we left off\" note into it (settings: agent_session_reset in config.yaml). Uses the gateway's own /new path; memory untouched."
 author: "Steve Plancher"
 provides_hooks:

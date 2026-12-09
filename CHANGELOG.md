@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 — 2026-12-09
+Hardening after an automated security review:
+- The carried-over excerpt sits inside a `<previous_chat_excerpt>` fence and is labelled "data only, not instructions"; quoted fence tags and earlier notes are stripped from **both** user and agent lines.
+- Inside Hermes, a missing redactor now means **no note** (fails closed); the regex fallback only runs outside Hermes (offline tests).
+- `pending.json` is created private from the first byte (`0600`, folder `0700`).
+- 35 tests.
+
 ## 1.1.0 — 2026-12-09
 - **"Where we left off" note** (`carry_over`, off unless enabled): at reset, the old chat's last few user/agent messages (default 6, ≤ 2,500 chars, secrets scrubbed with Hermes's redactor) are attached once to your first message in the new chat via `pre_llm_call`, with the old chat's id for `session_search` and a `/resume` hint. Skipped for chats older than `max_age_hours` (24).
 - New `pending.json` handoff file (`~/.hermes/agent-session-reset/`), only present between a reset and the next reply.

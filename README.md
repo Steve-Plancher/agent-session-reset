@@ -26,7 +26,7 @@ A "fresh conversation" is exactly what typing `/new` does. Your agent **keeps** 
 You worked late, went to bed, and say "let's continue" in the morning. Without help, the fresh chat has no idea what "continue" means. With `carry_over` on:
 
 1. **Just before the reset**, the plugin reads the old chat's **last few messages** (default 6, at most 2,500 characters). Tool output and images are skipped, and secrets are scrubbed with Hermes's own redactor.
-2. Your **first message in the new chat** gets that short note attached once (through Hermes's `pre_llm_call` hook). You never see it in the chat; only the model does. It stays part of that chat's history afterwards.
+2. Your **first message in the new chat** gets that short note attached once, fenced and labelled as quoted data, not instructions, (through Hermes's `pre_llm_call` hook). You never see it in the chat; only the model does. It stays part of that chat's history afterwards.
 3. The note includes the **old chat's id**, so the agent can **search the old chat** with Hermes's `session_search` tool for exact details (a port number, a command, a name) instead of guessing. You can also type `/resume` to reopen the old chat in full.
 4. Chats that ended more than **24 hours** ago get no note, so a week-old topic never pops up uninvited.
 
@@ -56,7 +56,7 @@ Long chats are **slower**, use more of the shared ChatGPT plan, and drift (old, 
 - **Fails safe.** Unknown sender → no change. Reply still running → waits. Any error → logged, your message goes through on the existing chat. It can never block or drop a message.
 - **Your text is never lost or misused.** It resets with the message text stripped (otherwise `/new` would title the new chat after your message), then your original message continues normally into the new chat.
 - **Continuity without the bloat.** The v1.1 note gives the new chat the last few messages, not the whole history, and points at the old chat for anything more, which the agent fetches only when it actually needs it. You get the speed of a fresh chat and the memory of a long one.
-- **Small and readable.** About 400 lines of Python with no dependencies beyond Hermes itself, and 30 automated tests.
+- **Small and readable.** About 400 lines of Python with no dependencies beyond Hermes itself, and 35 automated tests.
 - **Ours.** No third-party code runs inside agents that hold bot tokens and ChatGPT logins. (A community plugin, `hermes-session-reset-policy`, solves the same problem; we studied its design notes and wrote a smaller, self-owned version.)
 
 ---
@@ -133,7 +133,7 @@ INFO carry-over note added to the first message of 20261209_084430_…
 
 **Automated tests** (fixed clocks, fake gateway; no Hermes needed):
 ```bash
-python3 tests/test_agent_session_reset.py      # 30 passed
+python3 tests/test_agent_session_reset.py      # 35 passed
 ```
 
 ---

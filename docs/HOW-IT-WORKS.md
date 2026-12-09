@@ -24,18 +24,18 @@ Hermes gateways run plugin hooks named `pre_gateway_dispatch` **once per inbound
 
 ## The "where we left off" note (v1.1)
 
-Two hooks share one small file, `~/.hermes/agent-session-reset/pending.json` (mode 600, written atomically):
+Two hooks share one small file, `~/.hermes/agent-session-reset/pending.json` (folder `0700`, file created `0600` before any content is written, swapped in atomically):
 
 1. **In `pre_gateway_dispatch`, just before calling `/new`** (only when `carry_over.enabled` is true and the last user message is within `max_age_hours`):
    - `session_store.load_transcript(old_session_id)` reads the old chat (it follows compression continuations).
    - `build_excerpt` keeps the last `messages` **user/assistant text** turns, oldest first. Tool rows, tool-call-only replies and image parts are skipped, whitespace is collapsed, each line is clipped to a third of `max_chars`, and the oldest lines are dropped until the total fits.
-   - Every line goes through Hermes's `agent.redact.redact_for_egress(urls=True)`. If the redactor fails, that line is **dropped** (fails closed). Offline tests use a small regex fallback.
-   - Any earlier note inside a user message is cut off (at the `[Earlier conversation — for reference]` marker), so notes never nest.
+   - Every line goes through Hermes's `agent.redact.redact_for_egress(urls=True)`. If the redactor fails, that line is **dropped**; if it can't even be imported inside Hermes, **no note is made** (fails closed). Only outside Hermes (offline tests) is a small regex fallback used.
+   - Any earlier note (at the `[Earlier conversation — for reference]` marker) and any `previous_chat_excerpt` tag is cut out of every line, user or agent, so notes never nest and quoted text can't break out of the fence.
    - After `/new` confirms a new session id, the note is saved under that **new** id.
 2. **In `pre_llm_call`** (runs before every model call): if the file doesn't exist, return at once (the normal case). Otherwise pop the note for this `session_id` and return `{"context": note}`. Hermes appends hook context to the **current user message at API time only**; the chat display keeps your exact text. Hermes then replays those same bytes on later turns (prompt-cache stability), so the note stays in that chat's history without being re-injected.
 3. Notes older than 48 hours are pruned; the file is deleted when empty.
 
-The note tells the model: when the old chat ended, its last messages, to use them only if you pick that work back up, and to `session_search` the old session id for exact details (or that you can `/resume` it). Hermes caps hook context at 10,000 characters; the note's maximum (8,000 + framing) stays under it.
+The note tells the model: when the old chat ended; its last messages, inside a `<previous_chat_excerpt>` fence labelled as data only, not instructions; to use them only if you pick that work back up, and to `session_search` the old session id for exact details (or that you can `/resume` it). Hermes caps hook context at 10,000 characters; the note's maximum (8,000 + framing) stays under it.
 
 ## What `/new` cleans up (done by Hermes, not by us)
 
@@ -58,4 +58,4 @@ Logger `agent_session_reset` writes to `~/.hermes/logs/agent-session-reset.log` 
 
 ## Tests
 
-`tests/test_agent_session_reset.py`: 30 tests. The first 15 cover boundary math (idle, daily, before/after `at_hour`, aware vs naive timestamps, bad values), and hook behaviour against a fake gateway/store: keep vs reset, text stripped, no double reset, slash commands ignored, unauthorized ignored, running reply deferred, policy off, errors swallowed, and reading settings from a file. The v1.1 tests cover carry-over settings (off by default, bad values clamped), the excerpt (text turns only, char budget, secret scrubbing, no nested notes), the note text (session pointer, `/resume`, time), the pending file (delivered once, only to the new chat, stale notes pruned, no file created on a miss), and the reset flow (note saved for the new chat; none when the old chat is too old, when carry-over is off, or when the transcript can't be read, while the reset still happens), plus both hooks registering.
+`tests/test_agent_session_reset.py`: 35 tests. The first 15 cover boundary math (idle, daily, before/after `at_hour`, aware vs naive timestamps, bad values), and hook behaviour against a fake gateway/store: keep vs reset, text stripped, no double reset, slash commands ignored, unauthorized ignored, running reply deferred, policy off, errors swallowed, and reading settings from a file. The v1.1 tests cover carry-over settings (off by default, bad values clamped), the excerpt (text turns only, char budget, secret scrubbing, no nested notes), the note text (session pointer, `/resume`, time), the pending file (delivered once, only to the new chat, stale notes pruned, no file created on a miss), and the reset flow (note saved for the new chat; none when the old chat is too old, when carry-over is off, or when the transcript can't be read, while the reset still happens), plus both hooks registering. The v1.1.1 tests cover the data fence (and that quoted text can't close it), stripping old notes from agent lines, the private file/folder modes, and failing closed inside Hermes without its redactor.
