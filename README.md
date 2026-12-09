@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="docs/images/social-preview.png" alt="agent-session-reset: fresh chats every morning. Your agent still knows where you left off." width="100%">
+</p>
+
 # agent-session-reset
 
 **A small Hermes Agent plugin that gives your agents a fresh conversation every morning, or after a quiet spell, so they stay fast and focused, and (since v1.1) hands the new chat a short "where we left off" note, so you can pick up where you stopped. No outside code, no timers.**
 
-> 📖 **Read first:** [What it does](#what-it-does) · [Where we left off (v1.1)](#where-we-left-off-v11) · [Why it exists](#why-it-exists) · [Install](#install) · [Settings](#settings) · [Check it works](#check-it-works) · [Uninstall](#uninstall)
+> 📖 **Read first:** [What it does](#what-it-does) · [Works with](#works-with-every-hermes-agent) · [Where we left off (v1.1)](#where-we-left-off-v11) · [Why it exists](#why-it-exists) · [Install](#install) · [Settings](#settings) · [Check it works](#check-it-works) · [Uninstall](#uninstall)
 
 ---
 
@@ -21,9 +25,17 @@ When you message one of your Hermes agents (Telegram, Discord, …), this plugin
 
 A "fresh conversation" is exactly what typing `/new` does. Your agent **keeps** its long-term memory, notes, skills, files and scheduled jobs; only the running chat transcript starts over.
 
+### Works with every Hermes agent
+
+<p align="center"><img src="docs/images/compatibility.png" alt="Works with every Hermes agent: any role, any chat app, any model. Requires Hermes Agent v1.0+." width="85%"></p>
+
+It hooks into the Hermes gateway before any app-specific code runs, so it doesn't care what your agent does, which model it uses, or which chat app you talk to it on. Tested live on Telegram.
+
 ### Where we left off (v1.1)
 
 You worked late, went to bed, and say "let's continue" in the morning. Without help, the fresh chat has no idea what "continue" means. With `carry_over` on:
+
+<p align="center"><img src="docs/images/how-it-works.png" alt="How it works: 1. you go quiet (after 4 AM or 6 h idle); 2. fresh chat plus a note (last few messages, secrets scrubbed); 3. pick up where you left off (it can search the old chat for details)." width="85%"></p>
 
 1. **Just before the reset**, the plugin reads the old chat's **last few messages** (default 6, at most 2,500 characters). Tool output and images are skipped, and secrets are scrubbed with Hermes's own redactor.
 2. Your **first message in the new chat** gets that short note attached once, fenced and labelled as quoted data, not instructions, (through Hermes's `pre_llm_call` hook). You never see it in the chat; only the model does. It stays part of that chat's history afterwards.
@@ -45,6 +57,8 @@ Measured on this homelab, 2026-12-09:
 | Main agent's Telegram chat | 223 messages, ~212,000 characters, running since Dec 4 | — |
 | Model time per step | ~7 s | ~3 s |
 | First words on screen (with streaming) | slower | ~1.5 s |
+
+<p align="center"><img src="docs/images/why-reset.png" alt="Why reset? Never-reset chat: about 7 s per step, 223 messages of history re-sent every reply. Fresh chat: about 3 s per step." width="85%"></p>
 
 Long chats are **slower**, use more of the shared ChatGPT plan, and drift (old, finished topics keep influencing new answers). A daily fresh start fixes all three.
 
