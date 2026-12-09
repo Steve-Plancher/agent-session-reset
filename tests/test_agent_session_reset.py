@@ -5,7 +5,7 @@ Run:  python3 -m pytest tests/   (or)   python3 tests/test_agent_session_reset.p
 import asyncio
 import dataclasses
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -96,7 +96,7 @@ def test_daily_before_4am_uses_yesterdays_boundary():
 
 
 def test_aware_timestamps_compare_safely():
-    last = datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc)  # aware
+    last = datetime(2026, 12, 9, 14, 0, tzinfo=UTC)  # aware
     assert asr.last_user_activity(entry(updated=last)) is not None
 
 
@@ -177,7 +177,8 @@ def test_read_policy_from_config(tmp_path=None):
     real.exec_module(fresh)
     assert fresh.read_policy(d / "config.yaml") == {"enabled": True, "at_hour": 4, "idle_hours": 6}
     (d / "config.yaml").write_text("agent_session_reset:\n  enabled: false\n")
-    import os, time
+    import os
+    import time
     os.utime(d / "config.yaml", (time.time() + 5, time.time() + 5))
     assert fresh.read_policy(d / "config.yaml") is None
 
@@ -363,12 +364,53 @@ def test_pending_file_and_folder_are_private():
 
 
 def test_redaction_fails_closed_inside_hermes_without_its_redactor():
-    sys.modules["hermes_cli"] = SimpleNamespace()  # "running inside Hermes", but agent.redact missing
+    asr._ctx = None
+    sys.modules["hermes_cli"] = SimpleNamespace()  # "running inside Hermes", but no redactor available
     try:
         assert asr._redact("hello") is None
         assert asr.build_excerpt([{"role": "user", "content": "hello"}], 6, 2500) == []
     finally:
         del sys.modules["hermes_cli"]
+
+
+# ---- v1.1.2: Hermes's public redaction API (ctx.redact_text) ----------------
+class RedactCtx:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def register_hook(self, name, fn):
+        pass
+
+    def redact_text(self, text, *, force=False):
+        self.calls.append(force)
+        if self.fail:
+            raise RuntimeError("redactor broken")
+        return text.replace("hunter2", "«redacted»")
+
+
+def test_redaction_uses_the_plugin_api_when_registered():
+    _home()
+    ctx = RedactCtx()
+    asr.register(ctx)
+    try:
+        assert asr._redact("pw hunter2") == "pw «redacted»"
+        assert ctx.calls == [True]  # force=True: the note leaves the machine (model provider)
+    finally:
+        asr._ctx = None
+
+
+def test_broken_plugin_redactor_drops_the_line():
+    _home()
+    asr.register(RedactCtx(fail=True))
+    try:
+        assert asr._redact("pw hunter2") is None
+    finally:
+        asr._ctx = None
+
+
+def test_no_private_hermes_imports():
+    src = (Path(__file__).resolve().parents[1] / "__init__.py").read_text()
+    assert "from agent." not in src and "import agent." not in src
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

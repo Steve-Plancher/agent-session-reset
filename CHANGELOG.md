@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2 — 2026-12-09
+- Secrets are scrubbed with Hermes's **public** plugin API (`ctx.redact_text`, forced on) instead of a private core module; `hermes plugins validate` now passes with no warnings.
+- `plugin.yaml` declares `requires_hermes: ">=1.0.0"` and `license: MIT`.
+- Installable straight from GitHub: `hermes plugins install Steve-Plancher/agent-session-reset --enable`.
+- Verified live on Discord as well as Telegram. Lint (ruff) and tests run in CI on Python 3.11–3.14.
+- 38 tests.
+
 ## 1.1.1 — 2026-12-09
 Hardening after an automated security review:
 - The carried-over excerpt sits inside a `<previous_chat_excerpt>` fence and is labelled "data only, not instructions"; quoted fence tags and earlier notes are stripped from **both** user and agent lines.

@@ -51,7 +51,7 @@ import sys
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger("agent_session_reset")
 
@@ -79,6 +79,7 @@ FENCE = "previous_chat_excerpt"
 _FENCE_TAG = re.compile(r"</?\s*" + FENCE + r"[^>]*>", re.IGNORECASE)
 PENDING_TTL = timedelta(hours=48)  # an unused note older than this is dropped
 _pending_lock = threading.Lock()
+_ctx: Any = None  # the PluginContext from register(); gives us Hermes's public redactor
 _cache: dict[str, Any] = {"mtime": None, "data": None}
 
 
@@ -86,7 +87,7 @@ def _hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 
 
-def _load_config(path: Optional[Path]) -> dict:
+def _load_config(path: Path | None) -> dict:
     """Hermes's own config loader (works inside the gateway, which has no bare ``yaml``);
     plain YAML only for an explicit *path* (tests) or when Hermes isn't importable."""
     if path is None:
@@ -102,7 +103,7 @@ def _load_config(path: Optional[Path]) -> dict:
     return _cache["data"]
 
 
-def read_policy(path: Optional[Path] = None) -> Optional[dict]:
+def read_policy(path: Path | None = None) -> dict | None:
     """The ``agent_session_reset`` block; None when off or unreadable (logged once per cause)."""
     try:
         policy = _load_config(path).get(CONFIG_KEY)
@@ -114,7 +115,7 @@ def read_policy(path: Optional[Path] = None) -> Optional[dict]:
     return policy
 
 
-def _local_naive(value: Any) -> Optional[datetime]:
+def _local_naive(value: Any) -> datetime | None:
     """datetime/ISO string -> naive local time (so naive and aware stamps compare safely)."""
     if isinstance(value, str):
         try:
@@ -126,7 +127,7 @@ def _local_naive(value: Any) -> Optional[datetime]:
     return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
 
 
-def last_user_activity(entry: Any) -> Optional[datetime]:
+def last_user_activity(entry: Any) -> datetime | None:
     """Our clock first; ``updated_at``/``created_at`` only once, for chats that predate us."""
     meta = getattr(entry, "metadata", None) or {}
     stamp = _local_naive(meta.get(META_KEY)) if isinstance(meta, dict) else None
@@ -135,15 +136,15 @@ def last_user_activity(entry: Any) -> Optional[datetime]:
     return _local_naive(getattr(entry, "updated_at", None) or getattr(entry, "created_at", None))
 
 
-def reset_reason(policy: dict, last: Optional[datetime], now: datetime) -> Optional[str]:
+def reset_reason(policy: dict, last: datetime | None, now: datetime) -> str | None:
     """'idle' / 'daily' when *last* user activity is past a boundary, else None. Never raises."""
     try:
         if last is None:
             return None
         idle_h = policy.get("idle_hours")
-        if isinstance(idle_h, (int, float)) and not isinstance(idle_h, bool) and idle_h > 0:
-            if now - last >= timedelta(hours=float(idle_h)):
-                return "idle"
+        idle_ok = isinstance(idle_h, (int, float)) and not isinstance(idle_h, bool) and idle_h > 0
+        if idle_ok and now - last >= timedelta(hours=float(idle_h)):
+            return "idle"
         at_hour = policy.get("at_hour")
         if isinstance(at_hour, int) and not isinstance(at_hour, bool) and 0 <= at_hour <= 23:
             boundary = now.replace(hour=at_hour, minute=0, second=0, microsecond=0)
@@ -164,7 +165,7 @@ def _num_in(value: Any, default: float, lo: float, hi: float) -> float:
     return min(max(value, lo), hi)
 
 
-def carry_policy(policy: Optional[dict]) -> Optional[dict]:
+def carry_policy(policy: dict | None) -> dict | None:
     """The ``carry_over`` settings with defaults, or None when missing/off."""
     raw = (policy or {}).get("carry_over")
     if raw is True:
@@ -194,23 +195,22 @@ def _inside_hermes() -> bool:
         return False
 
 
-def _redact(text: str) -> Optional[str]:
-    """Hermes's own egress scrub; None = drop the line (fails closed). The small regex
-    fallback is only for running outside Hermes (offline tests): inside Hermes, a missing
-    redactor means no note at all rather than a weaker scrub."""
-    try:
-        from agent.redact import REDACTION_UNAVAILABLE, redact_for_egress
-    except ImportError:
-        if _inside_hermes():
+def _redact(text: str) -> str | None:
+    """Hermes's public plugin redactor (``ctx.redact_text``, forced on: the note goes to the
+    model provider); None = drop the line (fails closed). The small regex fallback is only for
+    running outside Hermes (offline tests): inside Hermes without the redactor, no note at all."""
+    redact = getattr(_ctx, "redact_text", None)
+    if callable(redact):
+        try:
+            out = redact(text, force=True)
+        except Exception:
             return None
-        for pattern, repl in _FALLBACK_SECRETS:
-            text = pattern.sub(repl, text)
-        return text
-    try:
-        out = redact_for_egress(text, urls=True, keep_phone_numbers=True)
-    except Exception:
+        return out if isinstance(out, str) else None
+    if _inside_hermes():
         return None
-    return None if out == REDACTION_UNAVAILABLE else out
+    for pattern, repl in _FALLBACK_SECRETS:
+        text = pattern.sub(repl, text)
+    return text
 
 
 def _text_of(content: Any) -> str:
@@ -256,7 +256,7 @@ def _when(dt: datetime) -> str:
     return f"{dt:%a %b} {dt.day}, {hour}:{dt:%M} {'AM' if dt.hour < 12 else 'PM'}"
 
 
-def build_note(old_sid: Any, ended_at: Optional[datetime], reason: str,
+def build_note(old_sid: Any, ended_at: datetime | None, reason: str,
                lines: list[tuple[str, str]]) -> str:
     why = "the daily fresh start" if reason == "daily" else "a quiet spell"
     ended = f"ended {_when(ended_at)} " if ended_at else ""
@@ -314,7 +314,7 @@ def save_pending(new_sid: str, note: str, now: datetime) -> None:
         _write_pending(path, data)
 
 
-def pop_pending(sid: str, now: datetime) -> Optional[str]:
+def pop_pending(sid: str, now: datetime) -> str | None:
     with _pending_lock:
         path = _pending_path()
         if not path.exists():
@@ -327,7 +327,7 @@ def pop_pending(sid: str, now: datetime) -> Optional[str]:
         return item["note"] if item else None
 
 
-def inject_carryover(session_id: Any = None, **_extra: Any) -> Optional[dict]:
+def inject_carryover(session_id: Any = None, **_extra: Any) -> dict | None:
     """pre_llm_call hook: the waiting note for this chat, once; None otherwise. Never raises."""
     try:
         if not session_id or not _pending_path().exists():
@@ -341,7 +341,7 @@ def inject_carryover(session_id: Any = None, **_extra: Any) -> Optional[dict]:
     return None
 
 
-async def _read_excerpt(store: Any, old_sid: Any, carry: dict) -> Optional[list]:
+async def _read_excerpt(store: Any, old_sid: Any, carry: dict) -> list | None:
     loader = getattr(store, "load_transcript", None)
     if not callable(loader) or not old_sid:
         return None
@@ -392,7 +392,7 @@ def _stamp(store: Any, key: str, now: datetime) -> None:
 
 
 async def maybe_reset(event: Any, gateway: Any = None, session_store: Any = None,
-                      _now: Optional[datetime] = None, **_extra: Any) -> None:
+                      _now: datetime | None = None, **_extra: Any) -> None:
     """pre_gateway_dispatch hook. Always returns None (= normal dispatch)."""
     try:
         source = getattr(event, "source", None)
@@ -463,6 +463,8 @@ async def maybe_reset(event: Any, gateway: Any = None, session_store: Any = None
 
 
 def register(ctx: Any) -> None:
+    global _ctx
+    _ctx = ctx
     _setup_file_log()
     logger.info("loaded (pre_gateway_dispatch + pre_llm_call hooks registered)")
     ctx.register_hook("pre_gateway_dispatch", maybe_reset)

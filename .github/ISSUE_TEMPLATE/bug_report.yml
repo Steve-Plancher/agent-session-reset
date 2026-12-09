@@ -1,0 +1,43 @@
+name: Bug report
+description: Something isn't working as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: hermes
+    attributes:
+      label: Hermes Agent version
+      placeholder: "hermes --version"
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin version
+      placeholder: "1.1.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: Chat app
+      options: [Telegram, Discord, Slack, WhatsApp, Signal, Matrix, Teams, Email, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Your agent_session_reset settings
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: From ~/.hermes/logs/agent-session-reset.log. Remove anything private.
+      render: text
