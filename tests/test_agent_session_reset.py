@@ -137,6 +137,41 @@ def test_slash_commands_are_ignored():
     assert gw.reset_events == [] and store.meta_writes == []
 
 
+def test_session_setting_command_after_quiet_spell_resets_first():
+    # The bug: "/model x --session" after a quiet spell switched the OLD chat, then the next
+    # message reset and threw the switch away. Now the fresh start happens before the command.
+    store = Store(entry(last=NOW - timedelta(hours=7)))
+    gw = Gateway(store)
+    run(Event("/model some-local-model --provider local --session"), gw, store)
+    assert len(gw.reset_events) == 1 and store.entry.session_id == "s1-new"
+    run(Event("which model are you?"), gw, store, now=NOW + timedelta(seconds=30))
+    assert len(gw.reset_events) == 1  # the switch is not wiped by a second reset
+
+
+def test_all_session_setting_commands_count():
+    for cmd in ("/model x --session", "/reasoning high", "/fast on", "/yolo", "/personality pirate",
+                "/MODEL@MyAgentBot x"):
+        store = Store(entry(last=NOW - timedelta(hours=7)))
+        gw = Gateway(store)
+        run(Event(cmd), gw, store)
+        assert len(gw.reset_events) == 1, cmd
+
+
+def test_session_setting_command_within_window_changes_nothing():
+    store = Store(entry(last=NOW - timedelta(minutes=20)))
+    gw = Gateway(store)
+    run(Event("/model x --session"), gw, store)
+    assert gw.reset_events == [] and store.meta_writes == []  # commands don't move the clock
+
+
+def test_other_commands_still_never_reset():
+    for cmd in ("/resume", "/retry", "/new", "/status", "/usage"):
+        store = Store(entry(last=NOW - timedelta(hours=7)))
+        gw = Gateway(store)
+        run(Event(cmd), gw, store)
+        assert gw.reset_events == [], cmd
+
+
 def test_unauthorized_sender_changes_nothing():
     store = Store(entry(last=NOW - timedelta(hours=7)))
     gw = Gateway(store, authorized=False)
@@ -278,7 +313,7 @@ def test_note_has_lines_session_pointer_and_resume():
 
 def test_pending_note_is_delivered_once_to_the_new_chat_only():
     _home()
-    asr.save_pending("new1", "NOTE", NOW)
+    asr.save_pending("new1", "NOTE", datetime.now())  # inject_carryover reads the real clock
     assert asr.inject_carryover(session_id="other") is None
     assert asr.inject_carryover(session_id="new1") == {"context": "NOTE"}
     assert asr.inject_carryover(session_id="new1") is None

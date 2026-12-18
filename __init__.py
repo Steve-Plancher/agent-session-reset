@@ -6,7 +6,10 @@ history. This plugin brings a nightly / idle fresh start back, without third-par
 
 How it works (lazily, on your next message; no timers, no background writes):
 1. On every inbound gateway message (``pre_gateway_dispatch``) it skips slash commands and
-   senders the gateway would reject (asks the gateway's own authorization helper).
+   senders the gateway would reject (asks the gateway's own authorization helper). Exception
+   (v1.1.3): chat-only setting commands (/model, /reasoning, /fast, /yolo, /personality) are
+   checked like a message, so after a quiet spell the fresh start comes first and the new
+   setting lands on the new chat instead of being wiped by the next message.
 2. It reads ``agent_session_reset`` from config.yaml::
 
        agent_session_reset:
@@ -355,15 +358,31 @@ async def _read_excerpt(store: Any, old_sid: Any, carry: dict) -> list | None:
         return None
 
 
-def _is_command(event: Any) -> bool:
+# Commands that change a setting for the current chat only. Hermes keeps those per chat, so a
+# fresh start wipes them: after a quiet spell they must reset FIRST, or the next message resets
+# and throws the setting away (v1.1.3 fix).
+SETTING_COMMANDS = frozenset({"model", "reasoning", "fast", "yolo", "personality"})
+
+
+def _command_name(event: Any) -> str | None:
+    """Lower-case command name without '/' or '@bot' suffix; None for a normal message."""
+    name = None
     get_command = getattr(event, "get_command", None)
     if callable(get_command):
         try:
-            return bool(get_command())
+            name = get_command()
         except Exception:
-            pass
-    text = getattr(event, "text", None)
-    return isinstance(text, str) and text.lstrip().startswith("/")
+            name = None
+    if not name:
+        text = getattr(event, "text", None)
+        if not (isinstance(text, str) and text.lstrip().startswith("/")):
+            return None
+        name = text.lstrip()[1:].split(maxsplit=1)[0] if text.strip() != "/" else ""
+    return str(name).lstrip("/").split("@", 1)[0].lower()
+
+
+def _is_command(event: Any) -> bool:
+    return _command_name(event) is not None
 
 
 def _authorized(gateway: Any, source: Any) -> bool:
@@ -400,7 +419,8 @@ async def maybe_reset(event: Any, gateway: Any = None, session_store: Any = None
             logger.info("skip: hook payload incomplete (store=%s gateway=%s source=%s)",
                         session_store is not None, gateway is not None, source is not None)
             return None
-        if _is_command(event):
+        command = _command_name(event)
+        if command is not None and command not in SETTING_COMMANDS:
             return None  # slash commands never count as conversation
         if not _authorized(gateway, source):
             logger.info("skip: sender not authorized")
@@ -420,7 +440,8 @@ async def maybe_reset(event: Any, gateway: Any = None, session_store: Any = None
         reason = reset_reason(policy, last, now)
         if reason is None:
             logger.info("keep: %s last user message %s, within limits", key, last)
-            _stamp(session_store, key, now)
+            if command is None:  # a setting command alone doesn't move the activity clock
+                _stamp(session_store, key, now)
             return None
         running = getattr(gateway, "_is_session_running", None)
         if callable(running) and running(key):

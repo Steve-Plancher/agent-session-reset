@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3 — 2026-12-17
+- **Fix:** a chat-only setting command (`/model … --session`, `/reasoning`, `/fast`, `/yolo`, `/personality`) sent as the first thing after a quiet spell switched the *old* chat; the next message then started a fresh one and the setting was lost. Now such a command starts the fresh chat **first**, so the setting lands on the new chat and sticks. Other commands (`/status`, `/resume`, `/retry`, `/new`, …) are still ignored, and commands still never move the activity clock.
+- Test fix: the pending-note test used a fixed date and started failing once that date was more than 48 h old.
+- 42 tests.
+
 ## 1.1.2 — 2026-12-09
 - Secrets are scrubbed with Hermes's **public** plugin API (`ctx.redact_text`, forced on) instead of a private core module; `hermes plugins validate` now passes with no warnings.
 - `plugin.yaml` declares `requires_hermes: ">=1.0.0"` and `license: MIT`.

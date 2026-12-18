@@ -54,6 +54,7 @@ When you message your agent, the plugin looks at that chat **before the agent se
 | You're mid-conversation | Nothing changes |
 | The agent is **still replying** | Waits: never cuts a reply off |
 | A slash command (`/status`, `/new`, …) | Ignored: commands aren't conversation |
+| A chat-only setting command (`/model … --session`, `/reasoning`, `/fast`, `/yolo`, `/personality`) after a quiet spell | Fresh start **first**, so the setting applies to the new chat and isn't wiped by your next message |
 | Someone the agent doesn't accept | Ignored: they can't reset your chats |
 
 A fresh chat is exactly what typing `/new` does. Your agent **keeps** its long-term memory, skills, files and scheduled jobs, and old chats stay searchable; only the running transcript starts over.
