@@ -6,7 +6,7 @@ Hermes gateways run plugin hooks named `pre_gateway_dispatch` **once per inbound
 
 ## Decision steps (per message)
 
-1. **Skip** slash commands (`event.get_command()`): `/status`, `/new` and so on are bookkeeping, not conversation. Exception (v1.1.3): chat-only setting commands (`/model`, `/reasoning`, `/fast`, `/yolo`, `/personality`) are checked like a message, because Hermes keeps those settings per chat and a later fresh start would wipe them; they never move the activity clock.
+1. **Skip** slash commands (`event.get_command()`): `/status`, `/new` and so on are bookkeeping, not conversation. Exception (v1.1.3): chat-only setting commands (`/model`, `/reasoning`, `/fast`, `/personality`) are checked like a message, because Hermes keeps those settings per chat and a later fresh start would wipe them; they never move the activity clock.
 2. **Authorize** with the gateway's own helper `_is_user_authorized_for_source(source)`. Anything unclear (exception, awaitable, missing helper) counts as **not authorized**: no reset, no clock write. This matters because an outsider's message can map to a shared chat route.
 3. **Read settings** with Hermes's own `hermes_cli.config.load_config_readonly()`. The gateway's interpreter has no bare `yaml` module, so plain YAML is only used by the offline tests.
 4. **Find the chat**: `gateway._session_key_for_source(source)` → `session_store.lookup_by_session_key(key)`. No chat yet means it's new anyway, so nothing to do.

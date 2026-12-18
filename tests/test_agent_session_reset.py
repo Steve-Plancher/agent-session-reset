@@ -149,7 +149,7 @@ def test_session_setting_command_after_quiet_spell_resets_first():
 
 
 def test_all_session_setting_commands_count():
-    for cmd in ("/model x --session", "/reasoning high", "/fast on", "/yolo", "/personality pirate",
+    for cmd in ("/model x --session", "/reasoning high", "/fast on", "/personality pirate",
                 "/MODEL@MyAgentBot x"):
         store = Store(entry(last=NOW - timedelta(hours=7)))
         gw = Gateway(store)
@@ -165,7 +165,7 @@ def test_session_setting_command_within_window_changes_nothing():
 
 
 def test_other_commands_still_never_reset():
-    for cmd in ("/resume", "/retry", "/new", "/status", "/usage"):
+    for cmd in ("/resume", "/retry", "/new", "/status", "/usage", "/yolo", "/YOLO@MyAgentBot"):
         store = Store(entry(last=NOW - timedelta(hours=7)))
         gw = Gateway(store)
         run(Event(cmd), gw, store)

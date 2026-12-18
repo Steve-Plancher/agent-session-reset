@@ -7,7 +7,7 @@ history. This plugin brings a nightly / idle fresh start back, without third-par
 How it works (lazily, on your next message; no timers, no background writes):
 1. On every inbound gateway message (``pre_gateway_dispatch``) it skips slash commands and
    senders the gateway would reject (asks the gateway's own authorization helper). Exception
-   (v1.1.3): chat-only setting commands (/model, /reasoning, /fast, /yolo, /personality) are
+   (v1.1.3): chat-only setting commands (/model, /reasoning, /fast, /personality; never /yolo) are
    checked like a message, so after a quiet spell the fresh start comes first and the new
    setting lands on the new chat instead of being wiped by the next message.
 2. It reads ``agent_session_reset`` from config.yaml::
@@ -360,8 +360,9 @@ async def _read_excerpt(store: Any, old_sid: Any, carry: dict) -> list | None:
 
 # Commands that change a setting for the current chat only. Hermes keeps those per chat, so a
 # fresh start wipes them: after a quiet spell they must reset FIRST, or the next message resets
-# and throws the setting away (v1.1.3 fix).
-SETTING_COMMANDS = frozenset({"model", "reasoning", "fast", "yolo", "personality"})
+# and throws the setting away (v1.1.3 fix). /yolo is deliberately NOT here: it is a toggle that
+# turns approvals off, and a fresh start first would flip it the wrong way (v1.1.4).
+SETTING_COMMANDS = frozenset({"model", "reasoning", "fast", "personality"})
 
 
 def _command_name(event: Any) -> str | None:
